@@ -1,0 +1,18 @@
+{
+  "name": "bafana-tuckshop-pos",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Persistent point-of-sale and grocery inventory system for BAFANA TUCKSHOP",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "vercel:dev": "vercel dev",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  }
+}
