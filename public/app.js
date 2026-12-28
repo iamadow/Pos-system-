@@ -8,6 +8,9 @@ let customers = [];
 let cart = [];
 let activePage = "dashboard";
 let editingProductId = null;
+let scannerLoop = 0;
+let scannerStream = null;
+let scannerFrame = 0;
 let toastTimer;
 
 const esc = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -122,6 +125,10 @@ function shell() {
         <button class="profile-button" id="profileButton"><span class="avatar">${esc(initials(session.displayName))}</span><span class="profile-copy"><b>${esc(session.displayName)}</b><small>${session.role === "admin" ? "Administrator" : "Cashier"}</small></span><span class="more">···</span></button></div>
     </aside>
     <div class="mobile-scrim" id="mobileScrim"></div>
+    <dialog id="barcodeScannerDialog" class="scanner-dialog"><div class="scanner-head"><div><div class="eyebrow">BARCODE SCANNER</div><h2>Scan a barcode</h2></div><button class="dialog-close" type="button" id="closeScanner" aria-label="Close scanner">×</button></div>
+      <div class="scanner-preview"><video id="scannerVideo" autoplay playsinline muted></video><span class="scanner-frame"></span></div>
+      <p class="scanner-status" id="scannerStatus">Point the rear camera at a product barcode.</p>
+      <button class="button secondary full" type="button" id="cancelScanner">Cancel scan</button></dialog>
     <main class="main-area"><header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
       <div class="breadcrumb"><span>BAFANA TUCKSHOP</span><b>/</b><strong id="pageCrumb">Overview</strong></div>
       <div class="top-actions"><span class="today-label">${date(new Date().toISOString())}</span><span class="user-chip"><span class="avatar small">${esc(initials(session.displayName))}</span>${esc(session.displayName)}</span><button class="icon-button" id="logoutButton" title="Sign out" aria-label="Sign out">↪</button></div>
@@ -138,6 +145,11 @@ function shell() {
   document.querySelector("#mobileMenu").addEventListener("click", () => document.querySelector("#sidebar").classList.add("open"));
   document.querySelector("#mobileScrim").addEventListener("click", () => document.querySelector("#sidebar").classList.remove("open"));
   document.querySelector("#profileButton").addEventListener("click", () => notify("You’re signed in as " + session.role + "."));
+  const scannerDialog = document.querySelector("#barcodeScannerDialog");
+  document.querySelector("#closeScanner").addEventListener("click", closeBarcodeScanner);
+  document.querySelector("#cancelScanner").addEventListener("click", closeBarcodeScanner);
+  scannerDialog.addEventListener("cancel", closeBarcodeScanner);
+  scannerDialog.addEventListener("close", stopBarcodeCamera);
   window.addEventListener("keydown", (event) => { if (event.key === "F2") { event.preventDefault(); navigate("pos"); } });
 }
 
@@ -156,6 +168,88 @@ function pageHeader(title, subtitle, action = "") {
 
 function emptyState(icon, title, text) {
   return `<div class="empty-state"><span>${icon}</span><b>${title}</b><p>${text}</p></div>`;
+}
+
+function stopBarcodeCamera() {
+  scannerLoop++;
+  cancelAnimationFrame(scannerFrame);
+  scannerFrame = 0;
+  if (scannerStream) scannerStream.getTracks().forEach((track) => track.stop());
+  scannerStream = null;
+  const video = document.querySelector("#scannerVideo");
+  if (video) video.srcObject = null;
+}
+
+function closeBarcodeScanner() {
+  const dialog = document.querySelector("#barcodeScannerDialog");
+  if (dialog?.open) dialog.close();
+  else stopBarcodeCamera();
+}
+
+async function openBarcodeScanner(onDetected) {
+  const dialog = document.querySelector("#barcodeScannerDialog");
+  const status = document.querySelector("#scannerStatus");
+  if (!("BarcodeDetector" in window)) {
+    notify("Camera barcode scanning isn’t supported by this browser. Use a USB scanner or type the barcode.", "error");
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    notify("Camera access requires HTTPS and a supported browser. Use a USB scanner or type the barcode.", "error");
+    return;
+  }
+  stopBarcodeCamera();
+  dialog.showModal();
+  status.textContent = "Requesting camera access…";
+  try {
+    const formats = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf", "qr_code"];
+    const supported = typeof window.BarcodeDetector.getSupportedFormats === "function"
+      ? await window.BarcodeDetector.getSupportedFormats() : formats;
+    const supportedFormats = formats.filter((format) => supported.includes(format));
+    if (!supportedFormats.length) {
+      status.textContent = "This camera cannot read common product barcodes. Use a USB scanner or type the barcode.";
+      return;
+    }
+    const detector = new window.BarcodeDetector({ formats: supportedFormats });
+    scannerStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    const video = document.querySelector("#scannerVideo");
+    video.srcObject = scannerStream;
+    await video.play();
+    status.textContent = "Point the rear camera at a product barcode.";
+    const loopId = ++scannerLoop;
+    let lastValue = "";
+    let lastAt = 0;
+    const scanFrame = async () => {
+      if (loopId !== scannerLoop || !dialog.open || video.readyState < 2) return;
+      try {
+        const codes = await detector.detect(video);
+        const value = codes[0]?.rawValue?.trim();
+        if (value && value !== lastValue) {
+          lastValue = value;
+          lastAt = Date.now();
+          status.textContent = `Barcode detected: ${value}`;
+          if (await onDetected(value)) {
+            closeBarcodeScanner();
+            return;
+          }
+          status.textContent = `Added ${value}. Keep scanning or close when finished.`;
+        } else if (!value && lastValue && Date.now() - lastAt > 900) {
+          lastValue = "";
+        }
+      } catch {
+        status.textContent = "Couldn’t read that barcode. Hold the camera steady and try again.";
+      }
+      if (loopId === scannerLoop && dialog.open) scannerFrame = requestAnimationFrame(scanFrame);
+    };
+    scannerFrame = requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopBarcodeCamera();
+    status.textContent = error.name === "NotAllowedError"
+      ? "Camera permission was denied. Allow camera access in your browser settings, or use a USB scanner."
+      : "Could not open the camera. Check that it is available and try again.";
+  }
 }
 
 async function dashboardPage() {
@@ -200,7 +294,7 @@ async function posPage() {
   const host = document.querySelector("#pageContent");
   await Promise.all([getProducts(), api("/customers").then((r) => { customers = r.customers; })]);
   host.innerHTML = `${pageHeader("Point of sale", "Scan, add items and take payment. Stock updates when a sale completes.", `<span class="shortcut-hint"><kbd>F2</kbd> Start a sale</span>`)}
-    <div class="pos-layout"><section class="panel pos-catalog"><div class="pos-search"><span>⌕</span><input id="posSearch" placeholder="Search or scan barcode…" autocomplete="off"><kbd>↵</kbd></div>
+    <div class="pos-layout"><section class="panel pos-catalog"><div class="pos-search"><span>⌕</span><input id="posSearch" placeholder="Search or scan barcode…" autocomplete="off"><kbd>↵</kbd><button class="button secondary scan-button" id="scanSaleBarcode" type="button">▣ Scan</button></div>
       <div class="catalog-label"><span>PRODUCTS</span><span id="productResultCount">${products.length} available</span></div><div class="product-pick-list" id="posProducts">${productPicks(products)}</div>
     </section><section class="panel cart-panel"><div class="cart-head"><div><h2>Current sale</h2><p>Walk-in customer</p></div><button class="icon-button subtle" id="clearCart" title="Clear sale">⌫</button></div>
       <div class="cart-customer"><label for="saleCustomer">Customer</label><select id="saleCustomer"><option value="">Walk-in customer</option>${customers.map((customer) => `<option value="${customer.id}">${esc(customer.name)} · ${esc(customer.phone)}</option>`).join("")}</select></div>
@@ -216,6 +310,15 @@ async function posPage() {
         <button class="button primary full checkout-button" id="completeSale">Complete sale <span>→</span></button><div class="checkout-hint">Payment is recorded securely · Stock updates after checkout</div>
       </div></section></div>`;
   const search = host.querySelector("#posSearch");
+  host.querySelector("#scanSaleBarcode").addEventListener("click", () => openBarcodeScanner((barcode) => {
+    const product = products.find((item) => item.barcode === barcode || item.sku === barcode);
+    if (!product) {
+      notify(`No product found for barcode ${barcode}. Add it in Products first.`, "error");
+      return false;
+    }
+    addToCart(product.id);
+    return false;
+  }));
   search.addEventListener("input", () => {
     const filtered = products.filter((p) => `${p.name} ${p.barcode || ""} ${p.sku || ""}`.toLowerCase().includes(search.value.toLowerCase()));
     host.querySelector("#posProducts").innerHTML = productPicks(filtered);
@@ -375,7 +478,7 @@ async function productsPage() {
     <section class="panel"><div class="panel-toolbar"><label class="search-box"><span>⌕</span><input id="productSearch" placeholder="Search name, SKU or barcode"></label><span class="toolbar-count">${products.length} products</span></div>
       <div class="table-wrap"><table><thead><tr><th>PRODUCT</th><th>BARCODE / SKU</th><th>CATEGORY</th><th>STOCK</th>${session.role === "admin" ? "<th>BUY PRICE</th>" : ""}<th>SELL PRICE</th>${session.role === "admin" ? "<th></th>" : ""}</tr></thead><tbody id="productRows">${products.length ? productRows(products) : `<tr><td colspan="7">${emptyState("▤", "No products added", "Add your product catalogue to start tracking inventory.")}</td></tr>`}</tbody></table></div></section>
     <dialog id="productDialog"><form id="productForm" method="dialog"><div class="dialog-head"><div><div class="eyebrow">PRODUCT CATALOGUE</div><h2>Add a product</h2></div><button type="button" class="dialog-close" data-close>×</button></div>
-      <div class="form-grid">${field("Product name", "name", { required: true, placeholder: "e.g. Maize meal 2.5kg" })}${field("Barcode", "barcode", { placeholder: "Scan or enter barcode" })}${field("SKU", "sku", { placeholder: "Optional internal code" })}${field("Category", "category", { value: "Groceries" })}${field("Brand", "brand", { placeholder: "Optional" })}${field("Purchase price (R)", "purchasePrice", { type: "number", required: true, min: "0", step: "0.01", value: "0.00" })}${field("Selling price (R)", "sellingPrice", { type: "number", required: true, min: "0.01", step: "0.01" })}${field("Opening stock", "stockQuantity", { type: "number", min: "0", step: "1", value: "0" })}${field("Low stock alert at", "minimumStock", { type: "number", min: "0", step: "1", value: "5" })}${field("Supplier", "supplier", { placeholder: "Supplier name" })}${field("Expiry date", "expiryDate", { type: "date" })}</div>
+      <div class="form-grid">${field("Product name", "name", { required: true, placeholder: "e.g. Maize meal 2.5kg" })}<label class="field"><span>Barcode</span><div class="barcode-entry"><input name="barcode" placeholder="Scan or enter barcode" autocomplete="off"><button type="button" class="button secondary scan-button" id="scanProductBarcode">▣ Scan</button></div></label>${field("SKU", "sku", { placeholder: "Optional internal code" })}${field("Category", "category", { value: "Groceries" })}${field("Brand", "brand", { placeholder: "Optional" })}${field("Purchase price (R)", "purchasePrice", { type: "number", required: true, min: "0", step: "0.01", value: "0.00" })}${field("Selling price (R)", "sellingPrice", { type: "number", required: true, min: "0.01", step: "0.01" })}${field("Opening stock", "stockQuantity", { type: "number", min: "0", step: "1", value: "0" })}${field("Low stock alert at", "minimumStock", { type: "number", min: "0", step: "1", value: "5" })}${field("Supplier", "supplier", { placeholder: "Supplier name" })}${field("Expiry date", "expiryDate", { type: "date" })}</div>
       <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Save product</button></div></form></dialog>`;
   host.querySelector("#productSearch").addEventListener("input", async (event) => {
     await getProducts(event.target.value);
@@ -396,6 +499,11 @@ async function productsPage() {
     host.querySelector("#productDialog").showModal();
   });
   host.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => host.querySelector("#productDialog").close()));
+  host.querySelector("#scanProductBarcode").addEventListener("click", () => openBarcodeScanner((barcode) => {
+    host.querySelector("#productForm").elements.barcode.value = barcode;
+    host.querySelector("#productForm").elements.name.focus();
+    return true;
+  }));
   host.querySelector("#productForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
@@ -478,7 +586,7 @@ function receivingPage() {
     host.innerHTML = `${pageHeader("Stock receiving", "Record supplier deliveries and update inventory safely.", "")}
       <div class="two-column"><section class="panel"><div class="panel-heading"><div><h2>New stock delivery</h2><p>Stock only changes after you save the delivery.</p></div><span class="tag green-tag">INVENTORY</span></div>
         <form id="receivingForm"><div class="form-grid">${field("Supplier", "supplierName", { placeholder: "Supplier or wholesaler" })}${field("Supplier invoice number", "invoiceNumber", { placeholder: "Optional reference" })}</div>
-          <div class="receive-add-row">${selectField("Product", "productId", products.map((p) => [String(p.id), `${p.name} · ${p.stock_qty} in stock`]))}${field("Qty received", "quantity", { type: "number", min: "1", step: "1", value: "1", required: true })}${field("Purchase price (R)", "purchasePrice", { type: "number", min: "0", step: "0.01", value: "0.00", required: true })}</div>
+          <div class="receive-add-row"><div class="receive-product-field">${selectField("Product", "productId", products.map((p) => [String(p.id), `${p.name} · ${p.stock_qty} in stock`]))}<button class="button secondary scan-button" type="button" id="scanReceivingBarcode">▣ Scan barcode</button></div>${field("Qty received", "quantity", { type: "number", min: "1", step: "1", value: "1", required: true })}${field("Purchase price (R)", "purchasePrice", { type: "number", min: "0", step: "0.01", value: "0.00", required: true })}</div>
           ${field("New selling price (R)", "sellingPrice", { type: "number", min: "0", step: "0.01", placeholder: "Leave blank to keep current price" })}
           <button class="button primary" type="button" id="addReceivingLine">Add to delivery <span>＋</span></button>
           <div class="receive-lines" id="receivingLines">${emptyState("↙", "No products added", "Add each item from the supplier delivery.")}</div>
@@ -486,6 +594,18 @@ function receivingPage() {
         </form></section><section class="panel" id="receivingHistory"><div class="panel-heading"><div><h2>Recent deliveries</h2><p>Stock receipt history</p></div></div><div class="loading-line"></div></section></div>`;
     let lines = [];
     const form = host.querySelector("#receivingForm");
+    host.querySelector("#scanReceivingBarcode").addEventListener("click", () => openBarcodeScanner((barcode) => {
+      const product = products.find((item) => item.barcode === barcode || item.sku === barcode);
+      if (!product) {
+        notify(`No product found for barcode ${barcode}. Add it in Products first.`, "error");
+        return false;
+      }
+      form.elements.productId.value = String(product.id);
+      form.elements.purchasePrice.value = (product.cost_cents / 100).toFixed(2);
+      form.elements.sellingPrice.value = (product.price_cents / 100).toFixed(2);
+      form.elements.quantity.focus();
+      return true;
+    }));
     const redraw = () => {
       host.querySelector("#receivingLineCount").textContent = `${lines.reduce((sum, line) => sum + line.quantity, 0)} units · ${lines.length} products`;
       host.querySelector("#receivingLines").innerHTML = lines.length ? lines.map((line, index) => `<div class="receive-line"><span><b>${esc(line.name)}</b><small>${line.quantity} units × ${money(line.cost)}</small></span><b>${money(line.quantity * line.cost)}</b><button type="button" data-remove-line="${index}">×</button></div>`).join("") : emptyState("↙", "No products added", "Add each item from the supplier delivery.");

@@ -184,6 +184,17 @@ td b { color: #334238; }
 .pos-search { height: 50px; display: flex; align-items: center; gap: 9px; margin: 14px 14px 0; padding: 0 12px; border: 1px solid #e1e9e2; border-radius: 9px; }
 .pos-search > span, .search-box > span { color: #7f8c82; font-size: 20px; }
 .pos-search input, .search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; font-size: 11px; }
+.scan-button { height: 32px; flex: 0 0 auto; gap: 6px; padding: 0 9px; font-size: 10px; white-space: nowrap; }
+.barcode-entry { display: flex; gap: 7px; }
+.barcode-entry input { flex: 1; min-width: 0; }
+.scanner-dialog { width: min(460px, calc(100% - 24px)); }
+.scanner-dialog > .button { margin-top: 5px; }
+.scanner-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 15px; }
+.scanner-head h2 { margin: 5px 0 0; font-size: 20px; }
+.scanner-preview { position: relative; overflow: hidden; min-height: 220px; display: grid; place-items: center; border-radius: 11px; background: #10251c; }
+.scanner-preview video { width: 100%; max-height: 55vh; aspect-ratio: 4 / 3; object-fit: cover; }
+.scanner-frame { position: absolute; width: min(70%, 280px); height: 74px; border: 2px solid #9de0b0; border-radius: 12px; box-shadow: 0 0 0 999px #09170e38; pointer-events: none; }
+.scanner-status { min-height: 34px; margin: 12px 0 8px; color: #67756b; text-align: center; font-size: 11px; line-height: 1.5; }
 .catalog-label { display: flex; justify-content: space-between; padding: 16px 16px 8px; color: #8d9990; font-size: 8px; font-weight: 800; letter-spacing: .6px; }
 .catalog-label span:last-child { font-weight: 500; letter-spacing: 0; }
 .product-pick-list { max-height: calc(100vh - 245px); min-height: 250px; overflow-y: auto; padding: 0 12px 12px; }
@@ -274,6 +285,9 @@ dialog form { display: grid; gap: 17px; }
 .two-column #receivingForm { padding: 0 18px 16px; }
 .two-column .panel-heading { padding: 18px; }
 .receive-add-row { display: grid; grid-template-columns: 1.3fr .7fr 1fr; gap: 9px; margin: 14px 0; }
+.receive-product-field { display: flex; align-items: end; gap: 6px; min-width: 0; }
+.receive-product-field > .field { min-width: 0; flex: 1; }
+.receive-product-field .scan-button { padding: 0 7px; }
 .receive-add-row .field > span { font-size: 9px; }
 .receive-add-row .field input, .receive-add-row .field select { height: 36px; padding: 0 8px; font-size: 10px; }
 #receivingForm > .field { max-width: 200px; margin-bottom: 13px; }
@@ -375,8 +389,7 @@ dialog form { display: grid; gap: 17px; }
   dialog { padding: 17px; }
   .two-column { grid-template-columns: 1fr; }
   .receive-add-row { grid-template-columns: 1fr 1fr; }
-  .receive-add-row .field:first-child { grid-column: 1/-1; }
-  .receive-add-row .field:first-child select { width: 100%; }
+  .receive-product-field { grid-column: 1/-1; }
   .report-filter { flex-wrap: wrap; }
   .report-filter .field { width: calc(50% - 5px); }
   .report-filter .button { width: 100%; margin: 0; }

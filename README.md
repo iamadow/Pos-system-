@@ -38,6 +38,7 @@ Open <http://localhost:3000>. The local SQLite database is stored in `data/bafan
 - Product catalogue, barcode/SKU search, low-stock flags and opening stock.
 - Stock receiving, supplier invoice references, recorded costs and inventory movements.
 - POS checkout with barcode-wedge USB scanners, multi-line baskets, split cash/card/EFT/customer-credit payments, change, printable receipts and idempotent retry protection.
+- On-demand phone camera scanning in product entry, stock receiving and POS checkout on HTTPS browsers that implement the Barcode Detection API. Camera access is requested only after tapping Scan; USB barcode scanners and manual barcode entry remain available.
 - Customer records, account limits, append-only credit ledger, partial payments and payment receipts.
 - Expense records and date-filtered daily revenue, product cost and gross-profit reporting.
 - Administrative expense, credit-book, supplier, sales-report and product-cost restrictions for cashier accounts.
@@ -48,7 +49,7 @@ PostgreSQL checkout and stock receiving use database functions so inventory, pay
 
 The local SQLite database and hosted Neon database are separate. Existing local business data is not automatically copied to Neon; import real catalogue data only after reviewing it. Do not use the example/test data in production.
 
-This is the initial operational release, not the complete requested roadmap. Employee invitations/password resets, cash-register shifts, purchase orders and supplier balances, VAT configuration, quotations/PDF export, camera-based scanning, barcode labels, database backup/restore UI, and broader analytics/notifications remain future work. No live competitor pricing is fetched.
+This is the initial operational release, not the complete requested roadmap. Employee invitations/password resets, cash-register shifts, purchase orders and supplier balances, VAT configuration, quotations/PDF export, barcode labels, database backup/restore UI, and broader analytics/notifications remain future work. Phone camera scanning needs HTTPS, camera permission, and a browser with the Barcode Detection API; use the USB scanner or type the barcode if that browser doesn't provide it. No live competitor pricing is fetched.
 
 ## Tests
 
