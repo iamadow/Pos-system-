@@ -1,3 +1,5 @@
+import { BrowserMultiFormatReader } from "@zxing/browser";
+
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
 const zar = new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" });
@@ -8,9 +10,8 @@ let customers = [];
 let cart = [];
 let activePage = "dashboard";
 let editingProductId = null;
-let scannerLoop = 0;
-let scannerStream = null;
-let scannerFrame = 0;
+let scannerControls = null;
+let scannerSession = 0;
 let toastTimer;
 
 const esc = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -171,11 +172,9 @@ function emptyState(icon, title, text) {
 }
 
 function stopBarcodeCamera() {
-  scannerLoop++;
-  cancelAnimationFrame(scannerFrame);
-  scannerFrame = 0;
-  if (scannerStream) scannerStream.getTracks().forEach((track) => track.stop());
-  scannerStream = null;
+  scannerSession++;
+  scannerControls?.stop();
+  scannerControls = null;
   const video = document.querySelector("#scannerVideo");
   if (video) video.srcObject = null;
 }
@@ -189,66 +188,57 @@ function closeBarcodeScanner() {
 async function openBarcodeScanner(onDetected) {
   const dialog = document.querySelector("#barcodeScannerDialog");
   const status = document.querySelector("#scannerStatus");
-  if (!("BarcodeDetector" in window)) {
-    notify("Camera barcode scanning isn’t supported by this browser. Use a USB scanner or type the barcode.", "error");
-    return;
-  }
-  if (!navigator.mediaDevices?.getUserMedia) {
-    notify("Camera access requires HTTPS and a supported browser. Use a USB scanner or type the barcode.", "error");
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    notify("Camera scanning requires HTTPS. Open the Vercel site over HTTPS or use a USB scanner/manual entry.", "error");
     return;
   }
   stopBarcodeCamera();
   dialog.showModal();
   status.textContent = "Requesting camera access…";
+  const sessionId = scannerSession;
   try {
-    const formats = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf", "qr_code"];
-    const supported = typeof window.BarcodeDetector.getSupportedFormats === "function"
-      ? await window.BarcodeDetector.getSupportedFormats() : formats;
-    const supportedFormats = formats.filter((format) => supported.includes(format));
-    if (!supportedFormats.length) {
-      status.textContent = "This camera cannot read common product barcodes. Use a USB scanner or type the barcode.";
-      return;
-    }
-    const detector = new window.BarcodeDetector({ formats: supportedFormats });
-    scannerStream = await navigator.mediaDevices.getUserMedia({
+    const reader = new BrowserMultiFormatReader(undefined, { delayBetweenScanAttempts: 120 });
+    const video = document.querySelector("#scannerVideo");
+    video.muted = true;
+    status.textContent = "Point the rear camera at a product barcode.";
+    let lastBarcode = "";
+    let lastBarcodeAt = 0;
+    let handlingBarcode = false;
+    const controls = await reader.decodeFromConstraints({
       audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    });
-    const video = document.querySelector("#scannerVideo");
-    video.srcObject = scannerStream;
-    await video.play();
-    status.textContent = "Point the rear camera at a product barcode.";
-    const loopId = ++scannerLoop;
-    let lastValue = "";
-    let lastAt = 0;
-    const scanFrame = async () => {
-      if (loopId !== scannerLoop || !dialog.open || video.readyState < 2) return;
-      try {
-        const codes = await detector.detect(video);
-        const value = codes[0]?.rawValue?.trim();
-        if (value && value !== lastValue) {
-          lastValue = value;
-          lastAt = Date.now();
-          status.textContent = `Barcode detected: ${value}`;
-          if (await onDetected(value)) {
-            closeBarcodeScanner();
-            return;
-          }
-          status.textContent = `Added ${value}. Keep scanning or close when finished.`;
-        } else if (!value && lastValue && Date.now() - lastAt > 900) {
-          lastValue = "";
-        }
-      } catch {
-        status.textContent = "Couldn’t read that barcode. Hold the camera steady and try again.";
+    }, video, async (result, error) => {
+      if (sessionId !== scannerSession || !dialog.open) return;
+      if (!result) {
+        if (error && Date.now() - lastBarcodeAt > 1000) lastBarcode = "";
+        return;
       }
-      if (loopId === scannerLoop && dialog.open) scannerFrame = requestAnimationFrame(scanFrame);
-    };
-    scannerFrame = requestAnimationFrame(scanFrame);
+      const value = result.getText().trim();
+      if (!value || value === lastBarcode || handlingBarcode) return;
+      lastBarcode = value;
+      lastBarcodeAt = Date.now();
+      handlingBarcode = true;
+      status.textContent = `Barcode detected: ${value}`;
+      try {
+        const closeAfterScan = await onDetected(value);
+        if (closeAfterScan && dialog.open) closeBarcodeScanner();
+        else handlingBarcode = false;
+      } catch (error) {
+        handlingBarcode = false;
+        status.textContent = error.message || "Could not use that barcode. Try again.";
+      }
+    });
+    if (sessionId !== scannerSession || !dialog.open) controls.stop();
+    else scannerControls = controls;
   } catch (error) {
-    stopBarcodeCamera();
+    if (sessionId !== scannerSession) return;
     status.textContent = error.name === "NotAllowedError"
-      ? "Camera permission was denied. Allow camera access in your browser settings, or use a USB scanner."
-      : "Could not open the camera. Check that it is available and try again.";
+      ? "Camera permission was denied. Allow camera access for this site in your browser settings, then try again."
+      : error.name === "NotFoundError" || error.name === "OverconstrainedError"
+        ? "No usable camera was found. Check that your phone camera is available."
+        : error.name === "NotReadableError"
+          ? "The camera is busy in another app. Close other camera apps and try again."
+          : `Could not start the camera: ${error.message || "check camera permission and try again."}`;
   }
 }
 
@@ -317,7 +307,7 @@ async function posPage() {
       return false;
     }
     addToCart(product.id);
-    return false;
+    return true;
   }));
   search.addEventListener("input", () => {
     const filtered = products.filter((p) => `${p.name} ${p.barcode || ""} ${p.sku || ""}`.toLowerCase().includes(search.value.toLowerCase()));

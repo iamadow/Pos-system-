@@ -7,7 +7,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
-const publicDir = join(root, "public");
+const publicDir = join(root, "dist");
 const cookieName = "bafana_session";
 const sessionDays = 7;
 
