@@ -205,7 +205,11 @@ td b { color: #334238; }
 .product-initial.small { width: 30px; height: 30px; font-size: 8px; }
 .product-thumb, .product-pick-image { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 8px; object-fit: cover; background: #edf5ef; }
 .product-thumb { width: 30px; height: 30px; }
-.image-upload-field input[type="file"] { height: auto; padding: 9px; font-size: 10px; }
+.image-upload-field { display: grid; gap: 9px; padding: 13px; border: 1px dashed #cbd9ce; border-radius: 9px; background: #f8fbf8; }
+.image-upload-title { color: #536158; font-size: 10px; font-weight: 750; }
+.image-upload-title small { margin-left: 5px; color: #919b94; font-weight: 500; }
+.image-upload-control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.image-upload-hint { color: #89958c; font-size: 9px; }
 .image-preview-wrap { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .image-preview-wrap[hidden] { display: none; }
 .image-preview-wrap img { width: 72px; height: 72px; border-radius: 9px; object-fit: cover; background: #edf5ef; }
