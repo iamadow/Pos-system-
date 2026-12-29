@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scryptSync } from "node:crypto";
@@ -56,6 +56,34 @@ test("initial setup is one-time and credentials create an authenticated administ
     assert.equal(invalidLogin.status, 401);
     assert.equal((await anonymous.request("/login", { method: "POST", body: { username: "owner", password: "bad-password" } })).status, 429);
   });
+});
+
+test("production startup requires an explicit database path", () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  process.env.NODE_ENV = "production";
+  delete process.env.DATABASE_PATH;
+  try {
+    assert.throws(() => createAppServer(), /DATABASE_PATH is required in production/);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDatabasePath;
+  }
+});
+
+test("an initialized store cannot silently start with an empty database", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bafana-pos-"));
+  try {
+    await writeFile(join(directory, ".bafana-store-initialized"), "Initialized for test\n");
+    assert.throws(
+      () => createAppServer({ dbPath: join(directory, "missing.sqlite") }),
+      /Refusing to start a blank store/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("sales and receiving update inventory atomically; cash change is returned", async () => {

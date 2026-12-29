@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,12 @@ const publicDir = join(root, "dist");
 const cookieName = "bafana_session";
 const sessionDays = 7;
 
-export function createAppServer({ dbPath = process.env.DATABASE_PATH || join(root, "data", "bafana.sqlite") } = {}) {
+export function createAppServer(options = {}) {
+  if (process.env.NODE_ENV === "production" && !process.env.DATABASE_PATH && !options.dbPath) {
+    throw new Error("DATABASE_PATH is required in production. Set it to a file on Render's persistent disk to protect store data.");
+  }
+  const dbPath = options.dbPath || process.env.DATABASE_PATH || join(root, "data", "bafana.sqlite");
+  const storeMarker = join(dirname(dbPath), ".bafana-store-initialized");
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   const loginAttempts = new Map();
@@ -108,6 +113,14 @@ export function createAppServer({ dbPath = process.env.DATABASE_PATH || join(roo
     CREATE INDEX IF NOT EXISTS idx_credit_customer ON credit_ledger(customer_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
   `);
+  const hasUsers = Boolean(db.prepare("SELECT 1 FROM users LIMIT 1").get());
+  if (existsSync(storeMarker) && !hasUsers) {
+    db.close();
+    throw new Error(`The persistent store marker exists but no administrator is present in ${dbPath}. Refusing to start a blank store; restore the database from backup.`);
+  }
+  if (hasUsers && !existsSync(storeMarker)) {
+    writeFileSync(storeMarker, `Initialized ${new Date().toISOString()}\n`, { flag: "wx" });
+  }
   const creditColumns = db.prepare("PRAGMA table_info(credit_ledger)").all().map((column) => column.name);
   if (!creditColumns.includes("payment_method")) db.exec("ALTER TABLE credit_ledger ADD COLUMN payment_method TEXT");
   if (!creditColumns.includes("request_key")) db.exec("ALTER TABLE credit_ledger ADD COLUMN request_key TEXT");
@@ -269,6 +282,7 @@ export function createAppServer({ dbPath = process.env.DATABASE_PATH || join(roo
               .run(username, displayName, passwordHash(input.password));
           });
           setSession(res, Number(result.lastInsertRowid));
+          writeFileSync(storeMarker, `Initialized ${new Date().toISOString()}\n`, { flag: "wx" });
           return json(res, 201, { user: safeUser(db.prepare("SELECT * FROM users WHERE id=?").get(Number(result.lastInsertRowid))) });
         }
         if (req.method === "POST" && url.pathname === "/api/login") {

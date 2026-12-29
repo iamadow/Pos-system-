@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: bafana-tuckshop-pos
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: node server.mjs
+    healthCheckPath: /api/session
+    disk:
+      name: bafana-store-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/bafana.sqlite

@@ -1,6 +1,22 @@
 # BAFANA TUCKSHOP POS
 
-A responsive point-of-sale and grocery inventory application for BAFANA TUCKSHOP. The browser UI is served from `public/`. `api/[...path].mjs` provides Vercel serverless API routes, and `db/schema.sql` defines the production PostgreSQL schema. Production data uses Neon PostgreSQL; local `npm start` development continues to use SQLite.
+A responsive point-of-sale and grocery inventory application for BAFANA TUCKSHOP. The browser UI is served from `public/`. Render runs the standalone Node server with SQLite on a persistent disk; `api/[...path].mjs` and `db/schema.sql` provide the separate Vercel/Neon deployment.
+
+## Deploy on Render
+
+The included [`render.yaml`](render.yaml) Blueprint runs the persistent Node server with SQLite on a Render persistent disk. The POS server, its session auth, and all stock/payment transactions use this SQLite database; the Vercel/Neon API is not used by this Render deployment.
+
+1. For a new Render service, choose **New → Blueprint**, connect `iamadow/Pos-system-`, and select the `main` branch. For an existing service, update its disk and environment settings instead of creating a duplicate service.
+2. Review and apply the Blueprint for a new service. It creates a Node web service and mounts a 1 GB persistent disk at `/var/data`.
+3. Persistent disks require a paid Render web service. Keep the disk mounted at `/var/data` and `DATABASE_PATH=/var/data/bafana.sqlite`. For an existing Render service, confirm the disk and environment variable are attached in the service dashboard; adding this Blueprint to GitHub does not automatically repair an existing service's storage.
+4. Wait for the service health check to pass, then open its `onrender.com` URL. Create the first admin account once; later visits should show sign-in and the same saved products.
+5. Add the real product catalogue and opening stock. No demonstration transactions are seeded.
+
+The Render service builds with `npm ci && npm run build` and starts with `node server.mjs`. It binds to Render's `PORT`, enables secure session cookies in production, and serves the bundled browser app and API from the same origin. Production startup now refuses to use the default local database path, and a marker on the disk prevents an already-initialized store from silently showing first-time setup if its database is missing. Phone camera scanning needs HTTPS; Render provides HTTPS for its hosted service.
+
+If the setup screen unexpectedly reappears or deployment fails after applying this fix, stop and verify the persistent disk mount and `DATABASE_PATH` before creating another account. Do not remove the disk or change its mount path unless you are intentionally migrating the SQLite database first. The guard prevents future silent resets; it cannot recreate products already lost from an ephemeral disk. Check for an existing Render disk/database backup or recover the old SQLite file before initializing a replacement store.
+
+To deploy updates, push to the connected branch; Render builds and deploys from GitHub. Set up regular backups of the persistent disk/database.
 
 ## Deploy to Vercel
 
