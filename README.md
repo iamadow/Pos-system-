@@ -54,7 +54,8 @@ Open <http://localhost:3000>. The local SQLite database is stored in `data/bafan
 - Product catalogue with JPEG/PNG/WebP product images (up to 512 KB), barcode/SKU search, low-stock flags and opening stock.
 - Stock receiving, supplier invoice references, recorded costs and inventory movements.
 - POS checkout with barcode-wedge USB scanners, multi-line baskets, split cash/card/EFT/customer-credit payments, change, printable receipts and idempotent retry protection.
-- On-demand phone camera scanning in product entry, stock receiving and POS checkout using the bundled ZXing decoder, including browsers without the native Barcode Detection API. Camera access is requested only after tapping Scan; USB barcode scanners and manual barcode entry remain available.
+- Public staff price checker at `/price-check`: exact barcode scans or manual entry show the product name and selling price without login, stock/cost access, or checkout.
+- On-demand phone camera scanning in product entry, stock receiving, POS checkout and the public price checker using the bundled ZXing decoder, including browsers without the native Barcode Detection API. Camera access is requested only after tapping Scan; USB barcode scanners and manual barcode entry remain available.
 - Customer records, account limits, append-only credit ledger, partial payments and payment receipts.
 - Expense records and date-filtered daily revenue, product cost and gross-profit reporting.
 - Administrative expense, credit-book, supplier, sales-report and product-cost restrictions for cashier accounts.

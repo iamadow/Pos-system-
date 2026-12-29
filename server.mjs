@@ -20,6 +20,7 @@ export function createAppServer(options = {}) {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   const loginAttempts = new Map();
+  const publicPriceChecks = new Map();
   db.exec(`
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
@@ -281,6 +282,26 @@ export function createAppServer(options = {}) {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
       if (url.pathname.startsWith("/api/")) {
         if (["POST", "PATCH", "DELETE"].includes(req.method)) guardOrigin(req);
+        if (req.method === "GET" && url.pathname === "/api/public/price-check") {
+          const barcode = (url.searchParams.get("barcode") || "").trim();
+          if (!barcode || barcode.length > 128) return json(res, 400, { error: "Enter or scan a barcode." });
+          const now = Date.now();
+          const clientKey = createHash("sha256").update(req.socket.remoteAddress || "unknown").digest("hex");
+          const attempts = publicPriceChecks.get(clientKey);
+          if (attempts && attempts.until > now && attempts.count >= 60) {
+            return json(res, 429, { error: "Too many price checks. Please wait a minute and try again." }, { "Retry-After": "60" });
+          }
+          publicPriceChecks.set(clientKey, attempts && attempts.until > now
+            ? { count: attempts.count + 1, until: attempts.until }
+            : { count: 1, until: now + 60_000 });
+          if (publicPriceChecks.size > 10_000) {
+            for (const [key, value] of publicPriceChecks) if (value.until <= now) publicPriceChecks.delete(key);
+            if (publicPriceChecks.size > 10_000) publicPriceChecks.delete(publicPriceChecks.keys().next().value);
+          }
+          const product = db.prepare("SELECT name,price_cents FROM products WHERE barcode=? AND status='active'").get(barcode);
+          if (!product) return json(res, 404, { error: "No active product matches that barcode." });
+          return json(res, 200, { product: { name: product.name, price_cents: product.price_cents } });
+        }
         if (req.method === "GET" && url.pathname === "/api/session") {
           const user = currentUser(req);
           return json(res, 200, { authenticated: Boolean(user), user: safeUser(user), setupRequired: !db.prepare("SELECT 1 FROM users LIMIT 1").get() });
@@ -685,7 +706,9 @@ export function createAppServer(options = {}) {
         res.writeHead(204);
         return res.end();
       }
-      const requested = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+      const requested = url.pathname === "/" || url.pathname === "/price-check"
+        ? "/index.html"
+        : decodeURIComponent(url.pathname);
       const filePath = normalize(join(publicDir, requested));
       if (!filePath.startsWith(`${publicDir}/`)) return json(res, 404, { error: "Not found." });
       const data = await readFile(filePath).catch(() => null);

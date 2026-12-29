@@ -95,7 +95,7 @@ function loginView() {
         ${field("Username", "username", { required: true, placeholder: "Your username" })}
         ${field("Password", "password", { type: "password", required: true, placeholder: "Your password" })}
         <button class="button primary full" type="submit">Sign in <span>→</span></button>
-      </form><p class="fineprint">BAFANA TUCKSHOP · Freedom Park, Rustenburg</p>
+      </form><a class="price-check-entry" href="/price-check">Scan a product price without signing in <span>→</span></a><p class="fineprint">BAFANA TUCKSHOP · Freedom Park, Rustenburg</p>
     </section></main>`;
   document.querySelector("#loginForm").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -189,7 +189,7 @@ async function openBarcodeScanner(onDetected) {
   const dialog = document.querySelector("#barcodeScannerDialog");
   const status = document.querySelector("#scannerStatus");
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-    notify("Camera scanning requires HTTPS. Open the Vercel site over HTTPS or use a USB scanner/manual entry.", "error");
+    notify("Camera scanning requires HTTPS. Open this site over HTTPS or use a USB scanner/manual entry.", "error");
     return;
   }
   stopBarcodeCamera();
@@ -240,6 +240,50 @@ async function openBarcodeScanner(onDetected) {
           ? "The camera is busy in another app. Close other camera apps and try again."
           : `Could not start the camera: ${error.message || "check camera permission and try again."}`;
   }
+}
+
+function priceCheckView() {
+  app.innerHTML = `<main class="price-check-page"><header class="price-check-header"><a class="wordmark" href="/"><span class="brand-mark">B</span><span><strong>BAFANA TUCKSHOP</strong><small>PRICE CHECK</small></span></a><a class="button secondary" href="/">Staff sign in</a></header>
+    <section class="price-check-card"><span class="eyebrow">STAFF PRICE CHECKER</span><h1>Check a product price</h1><p>Scan a barcode or enter it below to see the product name and current selling price. This tool cannot make sales.</p>
+      <form id="priceCheckForm"><label class="field"><span>Product barcode</span><input id="priceCheckBarcode" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Scan or enter barcode" required></label>
+        <div class="price-check-actions"><button class="button primary" type="submit">Check price</button><button class="button secondary" id="priceCheckScan" type="button">▣ Scan with camera</button></div></form>
+      <div id="priceCheckResult" class="price-check-result" aria-live="polite"><span class="price-check-placeholder">Product name and price will appear here.</span></div>
+      <p class="price-check-note">No sign-in required · No stock or customer information shown · No sale is recorded</p></section>
+    <dialog id="barcodeScannerDialog" class="scanner-dialog"><div class="scanner-head"><div><div class="eyebrow">BARCODE SCANNER</div><h2>Scan a barcode</h2></div><button class="dialog-close" type="button" id="closeScanner" aria-label="Close scanner">×</button></div>
+      <div class="scanner-preview"><video id="scannerVideo" autoplay playsinline muted></video><span class="scanner-frame"></span></div>
+      <p class="scanner-status" id="scannerStatus">Point the rear camera at a product barcode.</p>
+      <button class="button secondary full" type="button" id="cancelScanner">Cancel scan</button></dialog></main>`;
+  const form = document.querySelector("#priceCheckForm");
+  const input = document.querySelector("#priceCheckBarcode");
+  const scannerDialog = document.querySelector("#barcodeScannerDialog");
+  const lookup = async (barcode) => {
+    const result = document.querySelector("#priceCheckResult");
+    const value = barcode.trim();
+    if (!value) {
+      result.innerHTML = `<span class="price-check-error">Enter or scan a barcode.</span>`;
+      return;
+    }
+    result.innerHTML = `<span class="price-check-placeholder">Looking up barcode…</span>`;
+    try {
+      const { product } = await api(`/public/price-check?barcode=${encodeURIComponent(value)}`);
+      result.innerHTML = `<div class="price-check-product"><span class="eyebrow">PRODUCT FOUND</span><h2>${esc(product.name)}</h2><strong>${money(product.price_cents)}</strong></div>`;
+    } catch (error) {
+      result.innerHTML = `<span class="price-check-error">${esc(error.message)}</span>`;
+    }
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    lookup(input.value);
+  });
+  document.querySelector("#priceCheckScan").addEventListener("click", () => openBarcodeScanner(async (barcode) => {
+    input.value = barcode;
+    await lookup(barcode);
+    return true;
+  }));
+  document.querySelector("#closeScanner").addEventListener("click", closeBarcodeScanner);
+  document.querySelector("#cancelScanner").addEventListener("click", closeBarcodeScanner);
+  scannerDialog.addEventListener("cancel", closeBarcodeScanner);
+  scannerDialog.addEventListener("close", stopBarcodeCamera);
 }
 
 async function dashboardPage() {
@@ -802,4 +846,5 @@ async function boot() {
     app.innerHTML = `<main class="error-screen"><span class="brand-mark large">B</span><h1>We couldn’t connect to your store</h1><p>${esc(error.message)} Check that the application server is running, then refresh.</p></main>`;
   }
 }
-boot();
+if (window.location.pathname === "/price-check") priceCheckView();
+else boot();

@@ -3,6 +3,7 @@ import { neon } from "@neondatabase/serverless";
 
 const COOKIE_NAME = "bafana_session";
 const SESSION_DAYS = 7;
+const publicPriceChecks = new Map();
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const newPasswordHash = (password, salt = randomBytes(16).toString("hex")) =>
   `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
@@ -128,6 +129,28 @@ export default async function handler(req, res) {
         WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active`, [hash(token)]) : [];
       const [setup] = await sql`SELECT EXISTS (SELECT 1 FROM users) AS configured`;
       return send(res, 200, { authenticated: Boolean(user), user: safeUser(user), setupRequired: !setup.configured });
+    }
+
+    if (method === "GET" && path === "public/price-check") {
+      const barcode = (url.searchParams.get("barcode") || "").trim();
+      if (!barcode || barcode.length > 128) fail("Enter or scan a barcode.");
+      const now = Date.now();
+      const forwardedFor = String(req.headers["x-forwarded-for"] || "unknown");
+      const clientKey = hash(forwardedFor.split(",")[0].trim());
+      const attempts = publicPriceChecks.get(clientKey);
+      if (attempts && attempts.until > now && attempts.count >= 60) {
+        return send(res, 429, { error: "Too many price checks. Please wait a minute and try again." }, { "Retry-After": "60" });
+      }
+      publicPriceChecks.set(clientKey, attempts && attempts.until > now
+        ? { count: attempts.count + 1, until: attempts.until }
+        : { count: 1, until: now + 60_000 });
+      if (publicPriceChecks.size > 10_000) {
+        for (const [key, value] of publicPriceChecks) if (value.until <= now) publicPriceChecks.delete(key);
+        if (publicPriceChecks.size > 10_000) publicPriceChecks.delete(publicPriceChecks.keys().next().value);
+      }
+      const [product] = await sql.query("SELECT name,price_cents FROM products WHERE barcode=$1 AND status='active'", [barcode]);
+      if (!product) fail("No active product matches that barcode.", 404);
+      return send(res, 200, { product: { name: product.name, price_cents: Number(product.price_cents) } });
     }
 
     if (method === "POST" && path === "setup") {

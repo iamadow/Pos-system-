@@ -116,6 +116,26 @@ test("product images are saved, editable, and restricted to small raster images"
   });
 });
 
+test("public price checker allows barcode lookups without login and exposes no stock or cost", async () => {
+  await withServer(async ({ client, server }) => {
+    const owner = client();
+    await owner.request("/setup", { method: "POST", body: { username: "owner", displayName: "Owner", password: "long-unique-password" } });
+    await owner.request("/products", { method: "POST", body: {
+      name: "Rice 2kg", barcode: "6001234567890", sellingPrice: 42.5, purchasePrice: 31, stockQuantity: 9,
+    } });
+    const publicClient = client();
+    const lookup = await publicClient.request("/public/price-check?barcode=6001234567890");
+    assert.equal(lookup.status, 200);
+    assert.deepEqual(lookup.body, { product: { name: "Rice 2kg", price_cents: 4250 } });
+    assert.equal((await publicClient.request("/products")).status, 401);
+    assert.equal((await publicClient.request("/public/price-check?barcode=6000000000000")).status, 404);
+    assert.equal((await publicClient.request("/public/price-check")).status, 400);
+    const page = await fetch(`http://127.0.0.1:${server.address().port}/price-check`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /BAFANA TUCKSHOP/);
+  });
+});
+
 test("sales and receiving update inventory atomically; cash change is returned", async () => {
   await withServer(async ({ client }) => {
     const owner = client();
