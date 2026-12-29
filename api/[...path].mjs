@@ -18,11 +18,16 @@ const reference = (prefix) =>
 const safeUser = (row) => row && ({
   id: Number(row.id), username: row.username, displayName: row.display_name, role: row.role,
 });
-const productData = (row) => row && ({
-  ...row, id: Number(row.id), cost_cents: Number(row.cost_cents), price_cents: Number(row.price_cents),
-  wholesale_cents: row.wholesale_cents == null ? null : Number(row.wholesale_cents),
-  stock_qty: Number(row.stock_qty), min_stock: Number(row.min_stock),
-});
+const productData = (row) => {
+  if (!row) return row;
+  const { image_data: imageData, ...product } = row;
+  return {
+    ...product, id: Number(row.id), cost_cents: Number(row.cost_cents), price_cents: Number(row.price_cents),
+    wholesale_cents: row.wholesale_cents == null ? null : Number(row.wholesale_cents),
+    stock_qty: Number(row.stock_qty), min_stock: Number(row.min_stock),
+    image_url: imageData ? `/api/products/${row.id}/image?v=${createHash("sha256").update(imageData).digest("hex").slice(0, 12)}` : null,
+  };
+};
 const customerData = (row) => row && ({
   ...row, id: Number(row.id), credit_limit_cents: Number(row.credit_limit_cents),
   ...(row.balance_cents === undefined ? {} : { balance_cents: Number(row.balance_cents) }),
@@ -49,6 +54,17 @@ async function getBody(req) {
 
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
+}
+function productImage(value) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || value.length > 700_000) {
+    fail("Product image must be 512 KB or smaller.");
+  }
+  const match = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match || Buffer.from(match[2], "base64").length > 512 * 1024) {
+    fail("Choose a JPEG, PNG or WebP image up to 512 KB.");
+  }
+  return value;
 }
 function requiredString(value, label, max = 160) {
   if (typeof value !== "string" || !value.trim() || value.trim().length > max) {
@@ -210,6 +226,16 @@ export default async function handler(req, res) {
       if (user.role !== "admin") products = products.map(({ cost_cents, wholesale_cents, ...product }) => product);
       return send(res, 200, { products: products.map(productData) });
     }
+    const productImageRoute = path.match(/^products\/(\d+)\/image$/);
+    if (method === "GET" && productImageRoute) {
+      const [product] = await sql.query("SELECT image_data FROM products WHERE id=$1 AND status='active'", [productImageRoute[1]]);
+      const match = product?.image_data?.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+      if (!match) fail("Product image not found.", 404);
+      res.writeHead(200, {
+        "Content-Type": match[1], "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+      });
+      return res.end(Buffer.from(match[2], "base64"));
+    }
     if (method === "POST" && path === "products") {
       requireAdmin(user);
       const input = await getBody(req);
@@ -218,6 +244,7 @@ export default async function handler(req, res) {
       asCents(input.purchasePrice ?? 0, "Purchase price");
       whole(input.stockQuantity ?? 0, "Stock quantity");
       whole(input.minimumStock ?? 5, "Minimum stock");
+      productImage(input.imageData);
       const [product] = await sql.query("SELECT (create_product($1::jsonb,$2)).*", [JSON.stringify(input), user.id]);
       return send(res, 201, { product: productData(product) });
     }
@@ -238,9 +265,10 @@ export default async function handler(req, res) {
       const price = input.sellingPrice === undefined ? prior.price_cents : asCents(input.sellingPrice, "Selling price", 0.01);
       const minStock = input.minimumStock === undefined ? prior.min_stock : whole(input.minimumStock, "Minimum stock");
       const expiry = input.expiryDate === undefined ? prior.expires_on : validDate(input.expiryDate, "Expiry date");
+      const imageData = input.imageData === undefined ? prior.image_data : productImage(input.imageData);
       const [product] = await sql.query(`UPDATE products SET name=$1,barcode=$2,sku=$3,category=$4,brand=$5,supplier=$6,
-        cost_cents=$7,price_cents=$8,min_stock=$9,expires_on=$10,updated_at=now() WHERE id=$11 RETURNING *`,
-      [name, barcode, sku, category, brand, supplier, cost, price, minStock, expiry, productRoute[1]]);
+        cost_cents=$7,price_cents=$8,min_stock=$9,expires_on=$10,image_data=$11,updated_at=now() WHERE id=$12 RETURNING *`,
+      [name, barcode, sku, category, brand, supplier, cost, price, minStock, expiry, imageData, productRoute[1]]);
       await sql.query("INSERT INTO audit_log (user_id,action,entity_type,entity_id,details) VALUES ($1,'update','product',$2,$3)", [user.id, product.id, name]);
       return send(res, 200, { product: productData(product) });
     }

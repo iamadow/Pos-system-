@@ -86,6 +86,36 @@ test("an initialized store cannot silently start with an empty database", async 
   }
 });
 
+test("product images are saved, editable, and restricted to small raster images", async () => {
+  await withServer(async ({ client, server }) => {
+    const owner = client();
+    await owner.request("/setup", { method: "POST", body: { username: "owner", displayName: "Owner", password: "long-unique-password" } });
+    const imageData = `data:image/png;base64,${Buffer.from("sample-image").toString("base64")}`;
+    const created = await owner.request("/products", { method: "POST", body: {
+      name: "Product with image", sellingPrice: 3, imageData,
+    } });
+    assert.equal(created.status, 201);
+    const imageUrl = created.body.product.image_url;
+    assert.ok(imageUrl);
+    const list = await owner.request("/products");
+    assert.equal(list.body.products[0].image_url, imageUrl);
+    const image = await fetch(`http://127.0.0.1:${server.address().port}${imageUrl}`, {
+      headers: { Cookie: owner.cookie },
+    });
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from("sample-image"));
+    const updated = await owner.request(`/products/${created.body.product.id}`, {
+      method: "PATCH", body: { imageData: "" },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.product.image_url, null);
+    const invalid = await owner.request("/products", { method: "POST", body: {
+      name: "Invalid image", sellingPrice: 3, imageData: "data:image/svg+xml;base64,PHN2Zz4=",
+    } });
+    assert.equal(invalid.status, 400);
+  });
+});
+
 test("sales and receiving update inventory atomically; cash change is returned", async () => {
   await withServer(async ({ client }) => {
     const owner = client();

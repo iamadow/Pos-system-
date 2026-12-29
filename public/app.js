@@ -337,7 +337,7 @@ async function posPage() {
 
 function productPicks(items) {
   return items.length ? items.map((product) => `<button class="product-pick" data-product="${product.id}" ${product.stock_qty < 1 ? "disabled" : ""}>
-    <span class="product-initial">${esc(initials(product.name))}</span><span class="pick-copy"><b>${esc(product.name)}</b><small>${esc(product.barcode || product.sku || product.category)}</small></span>
+    ${product.image_url ? `<img class="product-pick-image" src="${esc(product.image_url)}" alt="" loading="lazy">` : `<span class="product-initial">${esc(initials(product.name))}</span>`}<span class="pick-copy"><b>${esc(product.name)}</b><small>${esc(product.barcode || product.sku || product.category)}</small></span>
     <span class="pick-price"><b>${money(product.price_cents)}</b><small>${product.stock_qty} in stock</small></span><span class="pick-add">＋</span></button>`).join("")
     : emptyState("⌕", "No products found", "Try another name, SKU or barcode.");
 }
@@ -468,7 +468,8 @@ async function productsPage() {
     <section class="panel"><div class="panel-toolbar"><label class="search-box"><span>⌕</span><input id="productSearch" placeholder="Search name, SKU or barcode"></label><span class="toolbar-count">${products.length} products</span></div>
       <div class="table-wrap"><table><thead><tr><th>PRODUCT</th><th>BARCODE / SKU</th><th>CATEGORY</th><th>STOCK</th>${session.role === "admin" ? "<th>BUY PRICE</th>" : ""}<th>SELL PRICE</th>${session.role === "admin" ? "<th></th>" : ""}</tr></thead><tbody id="productRows">${products.length ? productRows(products) : `<tr><td colspan="7">${emptyState("▤", "No products added", "Add your product catalogue to start tracking inventory.")}</td></tr>`}</tbody></table></div></section>
     <dialog id="productDialog"><form id="productForm" method="dialog"><div class="dialog-head"><div><div class="eyebrow">PRODUCT CATALOGUE</div><h2>Add a product</h2></div><button type="button" class="dialog-close" data-close>×</button></div>
-      <div class="form-grid">${field("Product name", "name", { required: true, placeholder: "e.g. Maize meal 2.5kg" })}<label class="field"><span>Barcode</span><div class="barcode-entry"><input name="barcode" placeholder="Scan or enter barcode" autocomplete="off"><button type="button" class="button secondary scan-button" id="scanProductBarcode">▣ Scan</button></div></label>${field("SKU", "sku", { placeholder: "Optional internal code" })}${field("Category", "category", { value: "Groceries" })}${field("Brand", "brand", { placeholder: "Optional" })}${field("Purchase price (R)", "purchasePrice", { type: "number", required: true, min: "0", step: "0.01", value: "0.00" })}${field("Selling price (R)", "sellingPrice", { type: "number", required: true, min: "0.01", step: "0.01" })}${field("Opening stock", "stockQuantity", { type: "number", min: "0", step: "1", value: "0" })}${field("Low stock alert at", "minimumStock", { type: "number", min: "0", step: "1", value: "5" })}${field("Supplier", "supplier", { placeholder: "Supplier name" })}${field("Expiry date", "expiryDate", { type: "date" })}</div>
+      <div class="form-grid">${field("Product name", "name", { required: true, placeholder: "e.g. Maize meal 2.5kg" })}<label class="field"><span>Barcode</span><div class="barcode-entry"><input name="barcode" placeholder="Scan or enter barcode" autocomplete="off"><button type="button" class="button secondary scan-button" id="scanProductBarcode">▣ Scan</button></div></label>${field("SKU", "sku", { placeholder: "Optional internal code" })}${field("Category", "category", { value: "Groceries" })}${field("Brand", "brand", { placeholder: "Optional" })}${field("Purchase price (R)", "purchasePrice", { type: "number", required: true, min: "0", step: "0.01", value: "0.00" })}${field("Selling price (R)", "sellingPrice", { type: "number", required: true, min: "0.01", step: "0.01" })}${field("Opening stock", "stockQuantity", { type: "number", min: "0", step: "1", value: "0" })}${field("Low stock alert at", "minimumStock", { type: "number", min: "0", step: "1", value: "5" })}${field("Supplier", "supplier", { placeholder: "Supplier name" })}${field("Expiry date", "expiryDate", { type: "date" })}
+        <label class="field image-upload-field"><span>Product image</span><input id="productImageFile" type="file" accept="image/jpeg,image/png,image/webp"><small>JPEG, PNG or WebP · maximum 512 KB</small><span class="image-preview-wrap" id="productImagePreviewWrap" hidden><img id="productImagePreview" alt="Product image preview"><button type="button" class="button tiny secondary" id="removeProductImage">Remove image</button></span><input type="hidden" name="imageData" value=""></label></div>
       <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Save product</button></div></form></dialog>`;
   host.querySelector("#productSearch").addEventListener("input", async (event) => {
     await getProducts(event.target.value);
@@ -484,6 +485,7 @@ async function productsPage() {
     host.querySelector("#productForm").elements.minimumStock.value = 5;
     host.querySelector("#productForm").elements.stockQuantity.value = 0;
     host.querySelector("#productForm").elements.purchasePrice.value = "0.00";
+    setProductImagePreview("");
     host.querySelector("#productDialog h2").textContent = "Add a product";
     host.querySelector("#productDialog .dialog-actions .button.primary").textContent = "Save product";
     host.querySelector("#productDialog").showModal();
@@ -494,10 +496,29 @@ async function productsPage() {
     host.querySelector("#productForm").elements.name.focus();
     return true;
   }));
+  host.querySelector("#productImageFile").addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 512 * 1024) {
+      event.target.value = "";
+      notify("Choose a JPEG, PNG or WebP image up to 512 KB.", "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setProductImagePreview(String(reader.result));
+    reader.onerror = () => notify("Could not read the selected image.", "error");
+    reader.readAsDataURL(file);
+  });
+  host.querySelector("#removeProductImage").addEventListener("click", () => {
+    host.querySelector("#productImageFile").value = "";
+    setProductImagePreview("", "", true);
+  });
   host.querySelector("#productForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      const values = formData(event.currentTarget);
+      const form = event.currentTarget;
+      const values = formData(form);
+      if (form.dataset.imageDirty !== "true") delete values.imageData;
       for (const key of ["purchasePrice", "sellingPrice", "stockQuantity", "minimumStock"]) values[key] = Number(values[key] || 0);
       if (editingProductId) {
         await api(`/products/${editingProductId}`, { method: "PATCH", body: JSON.stringify(values) });
@@ -507,13 +528,26 @@ async function productsPage() {
       host.querySelector("#productDialog").close();
       notify(editingProductId ? "Product details updated." : "Product added to your catalogue.");
       editingProductId = null;
+      form.dataset.imageDirty = "false";
       productsPage();
     } catch (error) { notify(error.message, "error"); }
   });
 }
 
+function setProductImagePreview(imageData, previewUrl = imageData, dirty = true) {
+  const form = document.querySelector("#productForm");
+  if (!form) return;
+  form.elements.imageData.value = imageData;
+  form.dataset.imageDirty = String(dirty);
+  const wrap = form.querySelector("#productImagePreviewWrap");
+  wrap.hidden = !previewUrl;
+  const preview = form.querySelector("#productImagePreview");
+  if (previewUrl) preview.src = previewUrl;
+  else preview.removeAttribute("src");
+}
+
 function productRows(items) {
-  return items.map((product) => `<tr><td><div class="table-product"><span class="product-initial small">${esc(initials(product.name))}</span><span><b>${esc(product.name)}</b><small>${esc(product.brand || "—")}</small></span></div></td>
+  return items.map((product) => `<tr><td><div class="table-product">${product.image_url ? `<img class="product-thumb" src="${esc(product.image_url)}" alt="" loading="lazy">` : `<span class="product-initial small">${esc(initials(product.name))}</span>`}<span><b>${esc(product.name)}</b><small>${esc(product.brand || "—")}</small></span></div></td>
     <td class="muted-cell">${esc(product.barcode || "—")}<br>${esc(product.sku || "")}</td><td>${esc(product.category)}</td><td><span class="stock-pill ${product.stock_qty === 0 ? "out" : product.stock_qty <= product.min_stock ? "low" : ""}">${product.stock_qty} ${product.stock_qty <= product.min_stock ? `<i>${product.stock_qty === 0 ? "Out" : "Low"}</i>` : ""}</span></td>
     ${session.role === "admin" ? `<td>${money(product.cost_cents)}</td>` : ""}<td class="amount">${money(product.price_cents)}</td>${session.role === "admin" ? `<td><button class="button tiny secondary" data-edit="${product.id}">Edit</button> <button class="icon-button subtle adjust-stock" data-adjust="${product.id}" title="Adjust stock">±</button> <button class="button tiny secondary archive-product" data-archive="${product.id}">Archive</button></td>` : ""}</tr>`).join("");
 }
@@ -534,6 +568,7 @@ function bindProductActions(host) {
     form.elements.minimumStock.value = product.min_stock;
     form.elements.supplier.value = product.supplier || "";
     form.elements.expiryDate.value = product.expires_on || "";
+    setProductImagePreview("", product.image_url || "", false);
     form.elements.stockQuantity.disabled = true;
     host.querySelector("#productDialog h2").textContent = "Edit product";
     host.querySelector("#productDialog .dialog-actions .button.primary").textContent = "Save changes";

@@ -34,10 +34,12 @@ CREATE TABLE IF NOT EXISTS products (
   min_stock bigint NOT NULL DEFAULT 5 CHECK (min_stock >= 0),
   supplier text NOT NULL DEFAULT '',
   expires_on date,
+  image_data text,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image_data text;
 CREATE INDEX IF NOT EXISTS products_active_name_idx ON products(name) WHERE status = 'active';
 
 CREATE TABLE IF NOT EXISTS customers (
@@ -369,14 +371,14 @@ DECLARE created products; opening bigint; movement_ref text;
 BEGIN
   opening := coalesce((p_payload->>'stockQuantity')::bigint, 0);
   INSERT INTO products (name, barcode, sku, category, brand, cost_cents, price_cents, wholesale_cents,
-    stock_qty, min_stock, supplier, expires_on)
+    stock_qty, min_stock, supplier, expires_on, image_data)
   VALUES (trim(p_payload->>'name'), nullif(trim(p_payload->>'barcode'), ''), nullif(trim(p_payload->>'sku'), ''),
     coalesce(nullif(trim(p_payload->>'category'), ''), 'Uncategorised'), coalesce(p_payload->>'brand', ''),
     round(coalesce((p_payload->>'purchasePrice')::numeric, 0) * 100),
     round((p_payload->>'sellingPrice')::numeric * 100),
     CASE WHEN nullif(p_payload->>'wholesalePrice', '') IS NULL THEN NULL ELSE round((p_payload->>'wholesalePrice')::numeric * 100) END,
     opening, coalesce((p_payload->>'minimumStock')::bigint, 5), coalesce(p_payload->>'supplier', ''),
-    nullif(p_payload->>'expiryDate', '')::date) RETURNING * INTO created;
+    nullif(p_payload->>'expiryDate', '')::date, nullif(p_payload->>'imageData', '')) RETURNING * INTO created;
   IF opening > 0 THEN
     movement_ref := bafana_ref('OPEN');
     INSERT INTO inventory_movements (product_id, user_id, movement_type, quantity_delta, reference, note)

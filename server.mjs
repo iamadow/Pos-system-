@@ -39,7 +39,7 @@ export function createAppServer(options = {}) {
       price_cents INTEGER NOT NULL CHECK(price_cents >= 0), wholesale_cents INTEGER,
       stock_qty INTEGER NOT NULL DEFAULT 0 CHECK(stock_qty >= 0),
       min_stock INTEGER NOT NULL DEFAULT 5 CHECK(min_stock >= 0), supplier TEXT NOT NULL DEFAULT '',
-      expires_on TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+      expires_on TEXT, image_data TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS customers (
@@ -113,6 +113,8 @@ export function createAppServer(options = {}) {
     CREATE INDEX IF NOT EXISTS idx_credit_customer ON credit_ledger(customer_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
   `);
+  const productColumns = db.prepare("PRAGMA table_info(products)").all().map((column) => column.name);
+  if (!productColumns.includes("image_data")) db.exec("ALTER TABLE products ADD COLUMN image_data TEXT");
   const hasUsers = Boolean(db.prepare("SELECT 1 FROM users LIMIT 1").get());
   if (existsSync(storeMarker) && !hasUsers) {
     db.close();
@@ -143,6 +145,11 @@ export function createAppServer(options = {}) {
   };
   const newRef = (prefix) => `${prefix}-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}-${randomBytes(3).toString("hex").toUpperCase()}`;
   const safeUser = (row) => row && ({ id: row.id, username: row.username, displayName: row.display_name, role: row.role });
+  const productData = (row) => {
+    const { image_data: imageData, ...product } = row;
+    const version = imageData ? createHash("sha256").update(imageData).digest("hex").slice(0, 12) : "";
+    return { ...product, image_url: imageData ? `/api/products/${row.id}/image?v=${version}` : null };
+  };
   const audit = (userId, action, entity, entityId = "", details = "") =>
     db.prepare("INSERT INTO audit_log (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)")
       .run(userId, action, entity, String(entityId), details);
@@ -232,6 +239,17 @@ export function createAppServer(options = {}) {
     const product = db.prepare("SELECT * FROM products WHERE id = ? AND status = 'active'").get(Number(id));
     if (!product) throw Object.assign(new Error("Product not found."), { status: 404 });
     return product;
+  }
+  function productImage(value) {
+    if (value == null || value === "") return null;
+    if (typeof value !== "string" || value.length > 700_000) {
+      throw Object.assign(new Error("Product image must be 512 KB or smaller."), { status: 400 });
+    }
+    const match = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match || Buffer.from(match[2], "base64").length > 512 * 1024) {
+      throw Object.assign(new Error("Choose a JPEG, PNG or WebP image up to 512 KB."), { status: 400 });
+    }
+    return value;
   }
   function customerBalance(customerId) {
     return db.prepare(`SELECT COALESCE(SUM(CASE entry_type WHEN 'purchase' THEN amount_cents ELSE -amount_cents END),0) AS balance
@@ -362,7 +380,15 @@ export function createAppServer(options = {}) {
           let items = db.prepare(`SELECT * FROM products WHERE status='active' AND (name LIKE ? OR barcode LIKE ? OR sku LIKE ? OR category LIKE ?)
             ORDER BY name LIMIT 300`).all(search, search, search, search);
           if (user.role !== "admin") items = items.map(({ cost_cents, wholesale_cents, ...product }) => product);
-          return json(res, 200, { products: items });
+          return json(res, 200, { products: items.map(productData) });
+        }
+        const productImageMatch = path.match(/^\/api\/products\/(\d+)\/image$/);
+        if (req.method === "GET" && productImageMatch) {
+          const row = db.prepare("SELECT image_data FROM products WHERE id=? AND status='active'").get(productImageMatch[1]);
+          const match = row?.image_data?.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+          if (!match) return json(res, 404, { error: "Product image not found." });
+          res.writeHead(200, { "Content-Type": match[1], "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" });
+          return res.end(Buffer.from(match[2], "base64"));
         }
         if (req.method === "POST" && path === "/api/products") {
           adminOnly(user);
@@ -371,13 +397,14 @@ export function createAppServer(options = {}) {
           const price = cents(input.sellingPrice, "Selling price", { min: 0.01 });
           const cost = cents(input.purchasePrice ?? 0, "Purchase price");
           const openingStock = integer(input.stockQuantity ?? 0, "Stock quantity");
+          const imageData = productImage(input.imageData);
           const result = transaction(() => {
-            const inserted = db.prepare(`INSERT INTO products (name,barcode,sku,category,brand,cost_cents,price_cents,wholesale_cents,stock_qty,min_stock,supplier,expires_on)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(name, input.barcode || null, input.sku || null,
+            const inserted = db.prepare(`INSERT INTO products (name,barcode,sku,category,brand,cost_cents,price_cents,wholesale_cents,stock_qty,min_stock,supplier,expires_on,image_data)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(name, input.barcode || null, input.sku || null,
               String(input.category || "Uncategorised").trim(), String(input.brand || "").trim(), cost, price,
               input.wholesalePrice == null ? null : cents(input.wholesalePrice, "Wholesale price"),
               openingStock, integer(input.minimumStock ?? 5, "Minimum stock"),
-              String(input.supplier || "").trim(), optionalDate(input.expiryDate, "Expiry date"));
+              String(input.supplier || "").trim(), optionalDate(input.expiryDate, "Expiry date"), imageData);
             if (openingStock > 0) {
               const ref = newRef("OPEN");
               db.prepare(`INSERT INTO inventory_movements (product_id,user_id,movement_type,quantity_delta,reference,note)
@@ -386,7 +413,7 @@ export function createAppServer(options = {}) {
             audit(user.id, "create", "product", inserted.lastInsertRowid, name);
             return inserted;
           });
-          return json(res, 201, { product: db.prepare("SELECT * FROM products WHERE id=?").get(Number(result.lastInsertRowid)) });
+          return json(res, 201, { product: productData(db.prepare("SELECT * FROM products WHERE id=?").get(Number(result.lastInsertRowid))) });
         }
         const productMatch = path.match(/^\/api\/products\/(\d+)(?:\/(adjust|archive))?$/);
         if (req.method === "PATCH" && productMatch) {
@@ -404,11 +431,12 @@ export function createAppServer(options = {}) {
             price: input.sellingPrice === undefined ? product.price_cents : cents(input.sellingPrice, "Selling price", { min: 0.01 }),
             minimum: input.minimumStock === undefined ? product.min_stock : integer(input.minimumStock, "Minimum stock"),
             expiry: input.expiryDate === undefined ? product.expires_on : optionalDate(input.expiryDate, "Expiry date"),
+            imageData: input.imageData === undefined ? product.image_data : productImage(input.imageData),
           };
-          db.prepare(`UPDATE products SET name=?,barcode=?,sku=?,category=?,brand=?,supplier=?,cost_cents=?,price_cents=?,min_stock=?,expires_on=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-            .run(values.name, values.barcode, values.sku, values.category, values.brand, values.supplier, values.cost, values.price, values.minimum, values.expiry, product.id);
+          db.prepare(`UPDATE products SET name=?,barcode=?,sku=?,category=?,brand=?,supplier=?,cost_cents=?,price_cents=?,min_stock=?,expires_on=?,image_data=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+            .run(values.name, values.barcode, values.sku, values.category, values.brand, values.supplier, values.cost, values.price, values.minimum, values.expiry, values.imageData, product.id);
           audit(user.id, "update", "product", product.id, values.name);
-          return json(res, 200, { product: requireProduct(product.id) });
+          return json(res, 200, { product: productData(requireProduct(product.id)) });
         }
         if (req.method === "POST" && productMatch?.[2] === "adjust") {
           adminOnly(user);
